@@ -2813,6 +2813,37 @@ class AutodetectorTests(BaseAutodetectorTests):
         self.assertTrue(changes["otherapp"][0].initial)
         self.assertTrue(changes["otherapp"][1].initial)
 
+    def test_unmanaged_circular_fk_dependency(self):
+        author = self.author_with_book.clone()
+        author.options["managed"] = False
+        book = self.book.clone()
+        book.options["managed"] = False
+        changes = self.get_changes([], [author, book])
+
+        self.assertNumberMigrations(changes, "testapp", 1)
+        self.assertNumberMigrations(changes, "otherapp", 2)
+        self.assertOperationTypes(changes, "testapp", 0, ["CreateModel"])
+        self.assertOperationTypes(changes, "otherapp", 0, ["CreateModel"])
+        self.assertOperationTypes(changes, "otherapp", 1, ["AddField"])
+        self.assertMigrationDependencies(changes, "otherapp", 0, [])
+        self.assertMigrationDependencies(
+            changes, "testapp", 0, [("otherapp", "auto_1")]
+        )
+        self.assertMigrationDependencies(
+            changes, "otherapp", 1, [("otherapp", "auto_1"), ("testapp", "auto_1")]
+        )
+        state = ProjectState()
+        for app_label, index in (("otherapp", 0), ("testapp", 0), ("otherapp", 1)):
+            state = changes[app_label][index].mutate_state(state)
+        self.assertFalse(state.models["testapp", "author"].options["managed"])
+        self.assertFalse(state.models["otherapp", "book"].options["managed"])
+        author_model = state.apps.get_model("testapp", "Author")
+        book_model = state.apps.get_model("otherapp", "Book")
+        self.assertEqual(author_model._meta.get_field("book").related_model, book_model)
+        self.assertEqual(
+            book_model._meta.get_field("author").related_model, author_model
+        )
+
     def test_same_app_circular_fk_dependency(self):
         """
         A migration with a FK between two models of the same app does
